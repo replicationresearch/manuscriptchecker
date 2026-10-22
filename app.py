@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 import config
 import pipeline
 
-app = FastAPI(title="metacheck app", version="0.6.2")
+app = FastAPI(title="metacheck app", version="0.6.3")
 
 app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
 

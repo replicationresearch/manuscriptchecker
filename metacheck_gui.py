@@ -492,8 +492,28 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
 
     def _build_checks(self, panel):
+        # The whole Checks tab scrolls in a single canvas so the checks list is
+        # reachable without making the window full-screen (previously only the
+        # module list scrolled in its own sub-window, which left the checks at
+        # the bottom of a very tall window).
+        canvas = tk.Canvas(panel, bg=PANEL, highlightthickness=0)
+        vsb = ttk.Scrollbar(panel, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(canvas, bg=PANEL)
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>",
+                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        # keep the inner frame's width in sync with the canvas so wrapped text
+        # reflows correctly when the window is resized.
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(win, width=e.width))
+        self._checks_canvas = canvas
+        self._checks_window = win
+
         # check engine selector (on top)
-        eng = ttk.Frame(panel)
+        eng = ttk.Frame(inner)
         eng.pack(fill="x", pady=(0, 8))
         ttk.Label(eng, text="Check engine", width=13).pack(side="left")
         engine_frame = ttk.Frame(eng)
@@ -508,13 +528,13 @@ class App(tk.Tk):
 
         # online checks (below engine)
         self.online_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(panel, text="Include online checks (CrossRef, repositories, retractions)",
+        ttk.Checkbutton(inner, text="Include online checks (CrossRef, repositories, retractions)",
                         variable=self.online_var).pack(anchor="w", pady=(0, 8))
 
-        ttk.Separator(panel).pack(fill="x", pady=(0, 8))
+        ttk.Separator(inner).pack(fill="x", pady=(0, 8))
 
         # options of the Plagiarism Check engine (shown only for that engine)
-        self._plag_frame = ttk.Frame(panel)
+        self._plag_frame = ttk.Frame(inner)
         ttk.Label(self._plag_frame, text="Plagiarism Check",
                   style="Title.TLabel").pack(anchor="w")
         ttk.Label(self._plag_frame, style="Muted.TLabel", wraplength=560,
@@ -590,8 +610,7 @@ class App(tk.Tk):
                                               "add the original study as PDF).")
         self._plag_files_lbl.pack(anchor="w")
 
-        self._modules_wrap = ttk.Frame(panel)
-        self._modules_wrap.pack(fill="both", expand=True)
+        self._modules_wrap = ttk.Frame(inner)
         top = ttk.Frame(self._modules_wrap)
         top.pack(fill="x")
         ttk.Label(top, text="Checks to run", style="Title.TLabel").pack(side="left")
@@ -605,25 +624,6 @@ class App(tk.Tk):
                                             wraplength=640, justify="left")
         self.checks_summary_lbl.pack(fill="x", pady=(4, 0))
 
-        body = ttk.Frame(self._modules_wrap)
-        body.pack(fill="both", expand=True, pady=(10, 0))
-        canvas = tk.Canvas(body, bg=PANEL, highlightthickness=0)
-        vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        inner = tk.Frame(canvas, bg=PANEL)
-        win = canvas.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>",
-                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        # keep the inner frame's width in sync with the canvas so wrapped text
-        # reflows correctly when the window is resized.
-        canvas.bind("<Configure>",
-                    lambda e: canvas.itemconfigure(win, width=e.width))
-        self._checks_canvas = canvas
-        self._checks_window = win
-        self._bind_checks_wheel(canvas)
-
         from chetameck.catalog import CATEGORIES
         self._module_vars = {}
         self._check_sections = {}
@@ -634,7 +634,7 @@ class App(tk.Tk):
         r_supported = set(pipeline.FAST_MODULES + pipeline.ONLINE_MODULES)
         mc_only = set(pipeline.METACHECK_ONLY_MODULES)
         for cat_name, cat in CATEGORIES.items():
-            group = tk.Frame(inner, bg=PANEL)
+            group = tk.Frame(self._modules_wrap, bg=PANEL)
             group.pack(fill="x", pady=(8, 0))
             self._category_groups[cat_name] = group
             hdr = tk.Frame(group, bg=PANEL)
@@ -675,7 +675,7 @@ class App(tk.Tk):
                     row += 1
                 self._module_widgets[mname] = (
                     chk, desc_lbl, (mname in r_supported), (mname in mc_only))
-        self._bind_checks_wheel(inner)
+        self._bind_checks_wheel(canvas)
         self._visible_modules = set(self._module_widgets.keys())
         self._update_module_count()
         self._on_engine_change()
@@ -698,7 +698,7 @@ class App(tk.Tk):
         if show_plag:
             self._plag_frame.pack(fill="x", pady=(0, 8))
         if show_mod:
-            self._modules_wrap.pack(fill="both", expand=True)
+            self._modules_wrap.pack(fill="x", pady=(0, 8))
         if hasattr(self, "_module_widgets"):
             self._filter_modules_by_engine()
 

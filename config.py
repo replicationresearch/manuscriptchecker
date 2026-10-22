@@ -14,7 +14,7 @@ from pathlib import Path
 # bugfix releases; bump the first/second for feature releases. Defined at the
 # top so it is available before the chetameck import below (chetameck mirrors it
 # as REPORT_APP_VERSION).
-DESKTOP_APP_VERSION = "0.6.2"
+DESKTOP_APP_VERSION = "0.6.3"
 
 if getattr(sys, "frozen", False):
     # PyInstaller: data files are extracted here (read-only).
