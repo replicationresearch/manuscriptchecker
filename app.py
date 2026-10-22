@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 import config
 import pipeline
 
-app = FastAPI(title="metacheck app", version="0.5.2")
+app = FastAPI(title="metacheck app", version="0.6.2")
 
 app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
 
@@ -133,6 +133,7 @@ def api_modules():
     """
     from chetameck.catalog import CATEGORIES, module_category
     r_supported = set(pipeline.FAST_MODULES + pipeline.ONLINE_MODULES)
+    mc_only = set(pipeline.METACHECK_ONLY_MODULES)
     cats = []
     for cat_name, cat in CATEGORIES.items():
         modules = []
@@ -145,6 +146,7 @@ def api_modules():
                 "online": mname in pipeline.ONLINE_MODULES,
                 "chetameck_only": cat_name in pipeline.CHETAMECK_ONLY_CATS,
                 "metacheck_supported": mname in r_supported,
+                "metacheck_only": mname in mc_only,
             })
         cats.append({"id": cat_name, "label": cat["label"], "modules": modules})
     return {"categories": cats, "engines": list(pipeline.ENGINES)}

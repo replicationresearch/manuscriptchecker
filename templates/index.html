@@ -106,18 +106,24 @@
 
   /* module picker */
   .modcat { margin: 16px 0; }
+  .modcat.hidden { display: none !important; }
   .modcat h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted);
     text-transform: uppercase; letter-spacing: .5px; border-bottom: 1px solid var(--line);
     padding-bottom: 4px; }
+  #moduleList { max-height: 65vh; overflow-y: auto; padding-right: 4px; }
   .modlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
   .mod {
     display: flex; gap: 8px; align-items: flex-start; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
   }
+  .mod.hidden { display: none !important; }
+  .mod input:disabled { opacity: .4; cursor: not-allowed; }
   .mod input { accent-color: var(--accent); margin-top: 3px; }
   .mod .mlabel { font-size: 14px; }
   .mod .mdesc { font-size: 12px; color: var(--muted); margin-top: 2px; }
   .online-badge { font-size: 10px; background: #1e3a4f; color: var(--accent);
+    border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
+  .mc-only-badge { font-size: 10px; background: #10331f; color: var(--green);
     border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
   .engine-opt { display: flex; gap: 18px; margin: 8px 0 4px; }
   .engine-opt label { margin: 0; font-size: 14px; color: var(--text); }
@@ -247,6 +253,7 @@
         <label class="check"><input type="checkbox" id="onlineToggle" checked>
           Include online checks (CrossRef, repositories, retractions, PubPeer)</label>
       </div>
+      <div id="engineNote" class="muted" style="margin-top:8px"></div>
       <div id="moduleList"><div class="muted">Loading modules…</div></div>
     </div>
   </div>
@@ -365,6 +372,7 @@ async function loadModules() {
   data.categories.forEach(cat => {
     const div = document.createElement('div');
     div.className = 'modcat';
+    div.dataset.cat = cat.id;
     div.innerHTML = `<h3>${esc(cat.label)}</h3>`;
     const list = document.createElement('div');
     list.className = 'modlist';
@@ -372,8 +380,15 @@ async function loadModules() {
       state.modules[m.name] = true;
       const wrap = document.createElement('label');
       wrap.className = 'mod';
-      wrap.innerHTML = `<input type="checkbox" data-name="${esc(m.name)}" data-online="${m.online}" data-chetonly="${m.chetameck_only}" data-mc="${m.metacheck_supported}" checked>
-        <span><span class="mlabel">${esc(m.label)}${m.online ? '<span class="online-badge">online</span>' : ''}${m.chetameck_only ? '<span class="online-badge">ChetaMeck only</span>' : ''}</span>
+      wrap.dataset.name = m.name;
+      wrap.dataset.mc = m.metacheck_supported;
+      wrap.dataset.mconly = m.metacheck_only;
+      wrap.dataset.online = m.online;
+      const badges = (m.online ? '<span class="online-badge">online</span>' : '')
+        + (m.chetameck_only ? '<span class="online-badge">ChetaMeck only</span>' : '')
+        + (m.metacheck_only ? '<span class="mc-only-badge">metacheck only</span>' : '');
+      wrap.innerHTML = `<input type="checkbox" data-name="${esc(m.name)}" data-online="${m.online}" data-mconly="${m.metacheck_only}" data-mc="${m.metacheck_supported}" checked>
+        <span><span class="mlabel">${esc(m.label)}${badges}</span>
         <span class="mdesc">${esc(m.description)}</span></span>`;
       wrap.querySelector('input').addEventListener('change', e => {
         state.modules[m.name] = e.target.checked;
@@ -389,7 +404,7 @@ async function loadModules() {
 function applyOnline() {
   const on = $('#onlineToggle').checked;
   $$('#moduleList input[type=checkbox]').forEach(inp => {
-    if (inp.dataset.online === 'true') {
+    if (inp.dataset.online === 'true' && !inp.disabled && !inp.closest('.mod').classList.contains('hidden')) {
       inp.checked = on;
       state.modules[inp.dataset.name] = on;
     }
@@ -409,31 +424,56 @@ $('#deselectAll').addEventListener('click', () => {
   });
 });
 
-// A module is enabled when it is supported by at least one selected engine:
-// the ChetaMeck engine supports every module, the R metacheck engine only the
-// modules it implements.
-const autoUnchecked = new Set();
+// Show only the modules a selected engine can run, and default to running all
+// of a selected engine's checks. A module is shown when it is supported by at
+// least one selected engine:
+//   * metacheck (R) supports every module flagged metacheck_supported.
+//   * ChetaMeck supports every module except the metacheck-only ones.
 function updateEngine() {
   const sel = $$('input[name=engine]:checked').map(r => r.value);
   const mcSel = sel.includes('metacheck');
   const cmSel = sel.includes('chetameck');
-  $$('#moduleList input[type=checkbox]').forEach(inp => {
-    const name = inp.dataset.name;
-    const supported = cmSel || (mcSel && inp.dataset.mc === 'true');
-    if (!supported) {
-      if (!inp.disabled) autoUnchecked.add(name);
-      inp.disabled = true;
+  const counts = { metacheck: 0, chetameck: 0 };
+  $$('#moduleList .mod').forEach(mod => {
+    const name = mod.dataset.name;
+    const mc = mod.dataset.mc === 'true';
+    const mconly = mod.dataset.mconly === 'true';
+    const cm = !mconly;
+    const visible = (mcSel && mc) || (cmSel && cm);
+    const inp = mod.querySelector('input');
+    if (!visible) {
+      mod.classList.add('hidden');
+      inp.disabled = true; inp.checked = false;
+      state.modules[name] = false;
+      return;
+    }
+    mod.classList.remove('hidden');
+    const supported = (mcSel && mc) || (cmSel && cm);
+    inp.disabled = !supported;
+    if (supported) {
+      if (mc) counts.metacheck++;
+      if (cm) counts.chetameck++;
+      // default to running all of a selected engine's checks
+      inp.checked = true;
+      state.modules[name] = true;
+    } else {
       inp.checked = false;
       state.modules[name] = false;
-    } else {
-      inp.disabled = false;
-      if (autoUnchecked.has(name)) {
-        inp.checked = true;
-        state.modules[name] = true;
-        autoUnchecked.delete(name);
-      }
     }
   });
+  // hide categories that have no visible modules
+  $$('#moduleList .modcat').forEach(cat => {
+    const any = [...cat.querySelectorAll('.mod')].some(m => !m.classList.contains('hidden'));
+    cat.classList.toggle('hidden', !any);
+  });
+  // say which checks will run
+  const note = $('#engineNote');
+  const parts = [];
+  if (mcSel) parts.push(`metacheck (R): all ${counts.metacheck} checks`);
+  if (cmSel) parts.push(`ChetaMeck: all ${counts.chetameck} checks`);
+  if (sel.includes('plagiarism')) parts.push('Plagiarism Check');
+  if (!sel.length) note.textContent = 'Select at least one engine to see its checks.';
+  else note.textContent = 'Will run: ' + parts.join(' + ') + '. Deselect any you don\u2019t want below.';
 }
 document.querySelectorAll('input[name=engine]').forEach(r => r.addEventListener('change', updateEngine));
 

@@ -6,6 +6,7 @@ standalone executable.
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -38,16 +39,30 @@ _R_SUPPORTED_MODULES = [
     "ref_consistency", "ref_summary",
     "ref_accuracy", "repo_check", "code_check", "ref_replication",
     "ref_retraction", "ref_pubpeer",
+    "all_urls", "all_p_values", "open_practices", "ref_miscitation",
+    "coi_check_oi", "ethics_check", "funding_check_oi",
+    "causal_claims", "reg_check",
+    "codebook_check", "data_check", "psychds_check", "reproducibility_check",
 ]
 try:
     from chetameck.catalog import ONLINE_MODULE_NAMES as _ONLINE_MODULE_NAMES
+    from chetameck.catalog import METACHECK_ONLY_MODULES as _METACHECK_ONLY
 except Exception:  # noqa: BLE001  (chetameck unavailable -> static fallback)
     _ONLINE_MODULE_NAMES = {"ref_accuracy", "repo_check", "code_check",
                             "ref_replication", "ref_retraction", "ref_pubpeer",
-                            "prereg_check"}
+                            "prereg_check",
+                            "causal_claims", "reg_check",
+                            "codebook_check", "data_check",
+                            "psychds_check", "reproducibility_check"}
+    _METACHECK_ONLY = {"coi_check_oi", "ethics_check", "funding_check_oi",
+                       "causal_claims", "reg_check", "codebook_check",
+                       "data_check", "psychds_check", "reproducibility_check"}
 
 FAST_MODULES = [m for m in _R_SUPPORTED_MODULES if m not in _ONLINE_MODULE_NAMES]
 ONLINE_MODULES = [m for m in _R_SUPPORTED_MODULES if m in _ONLINE_MODULE_NAMES]
+
+# Modules only the R metacheck package provides (not implemented by ChetaMeck).
+METACHECK_ONLY_MODULES = {m for m in _R_SUPPORTED_MODULES if m in _METACHECK_ONLY}
 
 
 def module_list(include_online=True):
@@ -77,7 +92,9 @@ def filter_modules(modules, engine, include_online=True):
         catalog_names = set(FAST_MODULES + ONLINE_MODULES)
         module_category = None
     if engine == "chetameck":
-        valid = catalog_names
+        # ChetaMeck implements every catalog module except the metacheck-only
+        # ones (data/psych-ds/reproducibility/etc. are R-package only).
+        valid = catalog_names - set(METACHECK_ONLY_MODULES)
     else:
         # The R metacheck package only knows the inherited module set.
         valid = set(FAST_MODULES + ONLINE_MODULES)
@@ -172,13 +189,23 @@ def get_metacheck_version():
         return None
 
 
-def update_metacheck(on_log=None):
-    """Upgrade the metacheck R package to the latest version. Returns version."""
+def _run_setup_r(args, action, on_log=None, timeout=1800):
+    """Run the bundled ``scripts/setup_r.R`` with ``args`` and return the version.
+
+    ``args`` is e.g. ``[]`` (install stable if missing), ``["update"]``
+    (reinstall stable), ``["dev"]`` (install dev from GitHub if missing) or
+    ``["dev", "update"]`` (reinstall dev from GitHub). ``action`` is a short
+    human-readable name used in error messages.
+    """
     if not config.RSCRIPT:
         raise RuntimeError("Rscript not found. Install R first.")
+    env = os.environ.copy()
+    env.setdefault("METACHECK_STABLE_REPO", config.METACHECK_STABLE_REPO)
+    env.setdefault("METACHECK_DEV_REF", config.METACHECK_DEV_REF)
     script = config.SCRIPTS_DIR / "setup_r.R"
-    cmd = [config.RSCRIPT, str(script), "update"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+    cmd = [config.RSCRIPT, str(script)] + list(args)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                          env=env)
     if on_log:
         if proc.stdout.strip():
             on_log(proc.stdout.strip())
@@ -186,32 +213,33 @@ def update_metacheck(on_log=None):
             on_log(proc.stderr.strip())
     if proc.returncode != 0:
         raise RuntimeError(
-            "metacheck update failed:\n" + (proc.stderr or proc.stdout)[-1500:]
+            f"{action} failed:\n" + (proc.stderr or proc.stdout)[-1500:]
         )
     return get_metacheck_version()
+
+
+def update_metacheck(on_log=None):
+    """Upgrade the metacheck R package to the latest stable version."""
+    return _run_setup_r(["update"], "metacheck update", on_log)
 
 
 def install_metacheck(on_log=None):
     """Install the metacheck R package if it is not already installed.
 
-    Runs the bundled ``setup_r.R`` (installs only when the package is missing),
-    so a fresh install only needs the exe + R. Returns the installed version.
+    Runs the bundled ``setup_r.R`` (installs the stable binary only when the
+    package is missing), so a fresh install only needs the exe + R.
     """
-    if not config.RSCRIPT:
-        raise RuntimeError("Rscript not found. Install R first.")
-    script = config.SCRIPTS_DIR / "setup_r.R"
-    cmd = [config.RSCRIPT, str(script)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
-    if on_log:
-        if proc.stdout.strip():
-            on_log(proc.stdout.strip())
-        if proc.stderr.strip():
-            on_log(proc.stderr.strip())
-    if proc.returncode != 0:
-        raise RuntimeError(
-            "metacheck install failed:\n" + (proc.stderr or proc.stdout)[-1500:]
-        )
-    return get_metacheck_version()
+    return _run_setup_r([], "metacheck install", on_log)
+
+
+def update_metacheck_dev(on_log=None):
+    """Upgrade the metacheck R package to the latest dev version (GitHub)."""
+    return _run_setup_r(["dev", "update"], "metacheck dev update", on_log)
+
+
+def install_metacheck_dev(on_log=None):
+    """Install the metacheck R package from the GitHub dev branch if missing."""
+    return _run_setup_r(["dev"], "metacheck dev install", on_log)
 
 
 def convert_to_pdf(soffice, src, outdir):

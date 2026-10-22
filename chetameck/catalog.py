@@ -14,6 +14,17 @@ are grouped by origin/category.
 ONLINE_MODULE_NAMES = {
     "ref_accuracy", "repo_check", "code_check", "ref_replication",
     "ref_retraction", "ref_pubpeer", "prereg_check",
+    "causal_claims", "reg_check", "codebook_check", "data_check",
+    "psychds_check", "reproducibility_check",
+}
+
+# Modules that only the R `metacheck` package provides (ChetaMeck does not
+# implement them), so they are only offered/run when the metacheck engine is
+# selected.
+METACHECK_ONLY_MODULES = {
+    "coi_check_oi", "ethics_check", "funding_check_oi",
+    "causal_claims", "reg_check", "codebook_check", "data_check",
+    "psychds_check", "reproducibility_check",
 }
 
 # category -> (label, list of (module, friendly name, description))
@@ -34,7 +45,14 @@ CATEGORIES = {
              "Check whether effect sizes are reported"),
             ("coi_check", "Conflict of interest",
               "Detect the actual COI statement(s)"),
+            ("coi_check_oi", "COI check (overinclusive)",
+              "Detect COI statements (overinclusive variant, more false "
+              "positives, fewer misses)"),
             ("funding_check", "Funding", "Detect a funding statement"),
+            ("funding_check_oi", "Funding check (overinclusive)",
+              "Detect funding statements (overinclusive variant)"),
+            ("ethics_check", "Ethics approval",
+              "Search for ethics / IRB / informed-consent statements"),
             ("ref_consistency", "Reference consistency",
               "Check in-text citations vs. bibliography"),
             ("open_practices", "Open practices",
@@ -44,10 +62,22 @@ CATEGORIES = {
               "List OSF/GitHub/Zenodo repos referenced"),
             ("code_check", "Code review",
               "Review code files found via repo_check"),
+            ("data_check", "Data check",
+              "Classify repository files and summarise tabular data columns"),
+            ("codebook_check", "Codebook check",
+              "Check whether data columns are documented in a codebook/README"),
+            ("psychds_check", "Psych-DS check",
+              "Check how close a repository is to the Psych-DS standard"),
+            ("reproducibility_check", "Reproducibility",
+              "Assess whether the paper's R/Python code can run on its data"),
             ("prereg_check", "Preregistration",
               "Find preregistration links"),
             ("prereg_statement", "Preregistration mentions",
               "Find sentences that mention preregistration / being registered"),
+            ("causal_claims", "Randomization & causal claims",
+              "Detect random assignment and list causal claims"),
+            ("reg_check", "RegCheck preregistration comparison",
+              "Compare the paper against its preregistration with RegCheck"),
             ("ref_accuracy", "Reference accuracy",
              "Check reference metadata against CrossRef"),
             ("ref_replication", "Replications (FLoRA)",

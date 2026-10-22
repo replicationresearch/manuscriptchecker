@@ -441,11 +441,20 @@ class App(tk.Tk):
         self.status_lbl = ttk.Label(run_row, style="Muted.TLabel", text="")
         self.status_lbl.pack(side="left", padx=10)
 
-        # version row + the two update buttons (metacheck R package / the app)
+        # version row + metacheck channel + the two update buttons
         ver_row = ttk.Frame(panel)
         ver_row.pack(fill="x", pady=(0, 8))
         self.ver_lbl = ttk.Label(ver_row, style="Muted.TLabel", text="metacheck pkg: …")
         self.ver_lbl.pack(side="left")
+        ttk.Label(ver_row, style="Muted.TLabel", text="source:").pack(side="left", padx=(8, 0))
+        self.metacheck_channel_box = ttk.Combobox(
+            ver_row, state="readonly", width=20,
+            values=[self._channel_label("stable"), self._channel_label("dev")])
+        current = self._load_setting("metacheck_channel") or "stable"
+        self.metacheck_channel_box.current(1 if current == "dev" else 0)
+        self.metacheck_channel_box.pack(side="left", padx=8)
+        self.metacheck_channel_box.bind("<<ComboboxSelected>>",
+                                        self._on_channel_change)
         self.update_metacheck_btn = ModernButton(
             ver_row, text="Update metacheck (R)", style="Ghost.TButton",
             command=self.update_metacheck)
@@ -592,6 +601,9 @@ class App(tk.Tk):
                    command=self._select_no_modules).pack(side="right", padx=6)
         ModernButton(top, text="Select all", style="Ghost.TButton",
                    command=self._select_all_modules).pack(side="right")
+        self.checks_summary_lbl = ttk.Label(self._modules_wrap, style="Muted.TLabel",
+                                            wraplength=640, justify="left")
+        self.checks_summary_lbl.pack(fill="x", pady=(4, 0))
 
         body = ttk.Frame(self._modules_wrap)
         body.pack(fill="both", expand=True, pady=(10, 0))
@@ -615,9 +627,16 @@ class App(tk.Tk):
         from chetameck.catalog import CATEGORIES
         self._module_vars = {}
         self._check_sections = {}
+        self._module_widgets = {}
+        self._category_groups = {}
+        self._category_names = {}
+        self._visible_modules = set()
+        r_supported = set(pipeline.FAST_MODULES + pipeline.ONLINE_MODULES)
+        mc_only = set(pipeline.METACHECK_ONLY_MODULES)
         for cat_name, cat in CATEGORIES.items():
             group = tk.Frame(inner, bg=PANEL)
             group.pack(fill="x", pady=(8, 0))
+            self._category_groups[cat_name] = group
             hdr = tk.Frame(group, bg=PANEL)
             hdr.pack(fill="x")
             arrow = tk.Label(hdr, text="\u25BE", bg=PANEL, fg=ACCENT,
@@ -626,6 +645,7 @@ class App(tk.Tk):
             tk.Label(hdr, text=cat["label"], bg=PANEL, fg=ACCENT,
                      font=(FONT_BOLD, 10)).pack(side="left")
             names = [m[0] for m in cat["modules"]]
+            self._category_names[cat_name] = names
             ModernButton(hdr, text="All", style="Small.TButton",
                          command=lambda ns=names: self._set_modules(ns, True)
                          ).pack(side="right", padx=2)
@@ -637,17 +657,26 @@ class App(tk.Tk):
             self._check_sections[cat_name] = (body_frame, arrow)
             arrow.bind("<Button-1>",
                        lambda e, c=cat_name: self._toggle_checks_section(c))
+            row = 0
             for mname, label, desc in cat["modules"]:
                 var = tk.BooleanVar(value=(mname in self.selected_modules))
                 self._module_vars[mname] = var
-                ttk.Checkbutton(body_frame, text=label, variable=var,
-                                command=self._update_module_count).pack(
-                                    anchor="w", padx=(12, 0))
+                chk = ttk.Checkbutton(body_frame, text=label, variable=var,
+                                      command=self._update_module_count)
+                chk.grid(row=row, column=0, sticky="w", padx=(12, 0), pady=1)
+                row += 1
+                desc_lbl = None
                 if desc:
-                    tk.Label(body_frame, text="      " + desc, bg=PANEL, fg=MUTED,
-                             font=(FONT, 8), wraplength=430,
-                             justify="left").pack(anchor="w", padx=(16, 0))
+                    desc_lbl = tk.Label(body_frame, text="      " + desc,
+                                        bg=PANEL, fg=MUTED,
+                                        font=(FONT, 8), wraplength=430,
+                                        justify="left")
+                    desc_lbl.grid(row=row, column=0, sticky="w", padx=(16, 0))
+                    row += 1
+                self._module_widgets[mname] = (
+                    chk, desc_lbl, (mname in r_supported), (mname in mc_only))
         self._bind_checks_wheel(inner)
+        self._visible_modules = set(self._module_widgets.keys())
         self._update_module_count()
         self._on_engine_change()
 
@@ -670,6 +699,69 @@ class App(tk.Tk):
             self._plag_frame.pack(fill="x", pady=(0, 8))
         if show_mod:
             self._modules_wrap.pack(fill="both", expand=True)
+        if hasattr(self, "_module_widgets"):
+            self._filter_modules_by_engine()
+
+    def _filter_modules_by_engine(self):
+        """Show only the checks a selected engine can actually run.
+
+        * metacheck (R) can run every module flagged ``metacheck_supported``.
+        * ChetaMeck can run every module except the metacheck-only ones.
+        * Plagiarism has no selectable checks (its own options panel is shown
+          instead).
+
+        Modules that no selected engine can run are hidden; categories with no
+        visible modules are hidden entirely.
+        """
+        sel = set(self.selected_engines())
+        mc_sel = "metacheck" in sel
+        cm_sel = "chetameck" in sel
+        counts = {"metacheck": 0, "chetameck": 0}
+        visible = set()
+        for mname, (chk, desc_lbl, r_supported, mc_only) in self._module_widgets.items():
+            is_visible = (mc_sel and r_supported) or (cm_sel and not mc_only)
+            if is_visible:
+                if mc_sel and r_supported:
+                    counts["metacheck"] += 1
+                if cm_sel and not mc_only:
+                    counts["chetameck"] += 1
+                visible.add(mname)
+                chk.grid()
+                if desc_lbl is not None:
+                    desc_lbl.grid()
+            else:
+                chk.grid_remove()
+                if desc_lbl is not None:
+                    desc_lbl.grid_remove()
+        self._visible_modules = visible
+        for cat_name, names in self._category_names.items():
+            group = self._category_groups[cat_name]
+            any_visible = any(n in visible for n in names)
+            if any_visible:
+                if not group.winfo_manager():
+                    group.pack(fill="x", pady=(8, 0))
+            else:
+                group.pack_forget()
+        parts = []
+        if mc_sel:
+            parts.append(f"metacheck (R): all {counts['metacheck']} checks")
+        if cm_sel:
+            parts.append(f"ChetaMeck: all {counts['chetameck']} checks")
+        if "plagiarism" in sel:
+            parts.append("Plagiarism Check")
+        if hasattr(self, "checks_summary_lbl"):
+            if parts:
+                self.checks_summary_lbl.config(
+                    text="Will run: " + " + ".join(parts) +
+                         ". Deselect any you don't want below.")
+            else:
+                self.checks_summary_lbl.config(
+                    text="Select at least one engine to see its checks.")
+        self._update_module_count()
+        if self._checks_canvas.winfo_exists():
+            self._checks_canvas.yview_moveto(0)
+            self._checks_canvas.configure(
+                scrollregion=self._checks_canvas.bbox("all"))
 
     @staticmethod
     def _settings_file():
@@ -766,8 +858,10 @@ class App(tk.Tk):
         order = self.all_chetameck_modules
         sel = [n for n in order if self._module_vars.get(n) and self._module_vars[n].get()]
         self.selected_modules = sel
+        visible = getattr(self, "_visible_modules", set(order))
+        visible_sel = [n for n in sel if n in visible]
         self.modules_count_lbl.config(
-            text=f"{len(sel)} of {len(order)} selected")
+            text=f"{len(visible_sel)} of {len(visible)} selected")
 
     def _load_engine_logos(self, size=72):
         imgs = {}
@@ -837,7 +931,8 @@ class App(tk.Tk):
         ver = pipeline.get_metacheck_version()
         pkg = ver or "✗ not installed"
         status_text = "   ".join(parts)
-        ver_text = (f"metacheck pkg v{pkg} · "
+        ver_text = (f"metacheck pkg v{pkg} "
+                    f"({self._channel_label(self._metacheck_channel())}) · "
                     f"MüCOS Manuscript Checker v{DESKTOP_APP_VERSION}")
         if hasattr(self, "status_lbl"):
             self.status_lbl.config(text=status_text)
@@ -847,6 +942,21 @@ class App(tk.Tk):
             self.about_status_lbl.config(text=status_text)
         if hasattr(self, "about_ver_lbl"):
             self.about_ver_lbl.config(text=ver_text)
+
+    @staticmethod
+    def _channel_label(channel):
+        return "Dev (GitHub dev)" if channel == "dev" else "Stable (R-universe)"
+
+    def _metacheck_channel(self):
+        """Return the selected metacheck channel key: "stable" or "dev"."""
+        if not hasattr(self, "metacheck_channel_box"):
+            return "stable"
+        return ("dev" if self.metacheck_channel_box.get().startswith("Dev")
+                else "stable")
+
+    def _on_channel_change(self, _event=None):
+        self._save_setting("metacheck_channel", self._metacheck_channel())
+        self._refresh_status()
 
     @staticmethod
     def _chetameck_ok():
@@ -882,12 +992,18 @@ class App(tk.Tk):
                                         config.DEFAULT_GROBID_URL)
 
     def update_metacheck(self):
+        dev = self._metacheck_channel() == "dev"
         self._append("Updating metacheck…")
         self._append("This may take a minute.")
 
         def worker():
             try:
-                ver = pipeline.update_metacheck(on_log=lambda t: self._ui(self._append, t))
+                if dev:
+                    ver = pipeline.update_metacheck_dev(
+                        on_log=lambda t: self._ui(self._append, t))
+                else:
+                    ver = pipeline.update_metacheck(
+                        on_log=lambda t: self._ui(self._append, t))
                 self._ui(self._append, f"metacheck updated to {ver}.")
             except Exception as e:  # noqa: BLE001
                 self._ui(self._append, f"Update failed: {e}")
@@ -900,20 +1016,31 @@ class App(tk.Tk):
         """Install the metacheck R package automatically if it is missing.
 
         This lets the packaged exe work with just R installed - the metacheck
-        package is fetched and installed from R-universe on first run.
+        package is fetched and installed on first run. The source follows the
+        selected channel (R-universe stable binary, or the GitHub dev branch).
         """
         if not config.RSCRIPT:
             self._append("R not found - install R to run the metacheck engine.")
             return
         if pipeline.get_metacheck_version():
             return
-        self._append("metacheck package not installed - installing from R-universe…")
+        dev = self._metacheck_channel() == "dev"
+        if dev:
+            self._append("metacheck package not installed - installing the "
+                         "dev version from GitHub…")
+        else:
+            self._append("metacheck package not installed - installing from "
+                         "R-universe…")
         self._append("This may take a minute.")
 
         def worker():
             try:
-                ver = pipeline.install_metacheck(
-                    on_log=lambda t: self._ui(self._append, t))
+                if dev:
+                    ver = pipeline.install_metacheck_dev(
+                        on_log=lambda t: self._ui(self._append, t))
+                else:
+                    ver = pipeline.install_metacheck(
+                        on_log=lambda t: self._ui(self._append, t))
                 self._ui(self._append, f"metacheck installed (v{ver}).")
             except Exception as e:  # noqa: BLE001
                 self._ui(self._append, f"metacheck install failed: {e}")

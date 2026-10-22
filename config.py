@@ -10,6 +10,12 @@ import shutil
 import sys
 from pathlib import Path
 
+# Single source of truth for the app's version. Bump the third number for
+# bugfix releases; bump the first/second for feature releases. Defined at the
+# top so it is available before the chetameck import below (chetameck mirrors it
+# as REPORT_APP_VERSION).
+DESKTOP_APP_VERSION = "0.6.2"
+
 if getattr(sys, "frozen", False):
     # PyInstaller: data files are extracted here (read-only).
     BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
@@ -78,16 +84,30 @@ _R_SUPPORTED_MODULES = [
     "ref_consistency", "ref_summary",
     "ref_accuracy", "repo_check", "code_check", "ref_replication",
     "ref_retraction", "ref_pubpeer",
+    "all_urls", "all_p_values", "open_practices", "ref_miscitation",
+    "coi_check_oi", "ethics_check", "funding_check_oi",
+    "causal_claims", "reg_check",
+    "codebook_check", "data_check", "psychds_check", "reproducibility_check",
 ]
 try:
     from chetameck.catalog import ONLINE_MODULE_NAMES as _ONLINE_MODULE_NAMES
+    from chetameck.catalog import METACHECK_ONLY_MODULES as _METACHECK_ONLY
 except Exception:  # noqa: BLE001  (chetameck unavailable -> static fallback)
     _ONLINE_MODULE_NAMES = {"ref_accuracy", "repo_check", "code_check",
                             "ref_replication", "ref_retraction", "ref_pubpeer",
-                            "prereg_check"}
+                            "prereg_check",
+                            "causal_claims", "reg_check",
+                            "codebook_check", "data_check",
+                            "psychds_check", "reproducibility_check"}
+    _METACHECK_ONLY = {"coi_check_oi", "ethics_check", "funding_check_oi",
+                       "causal_claims", "reg_check", "codebook_check",
+                       "data_check", "psychds_check", "reproducibility_check"}
 
 FAST_MODULES = [m for m in _R_SUPPORTED_MODULES if m not in _ONLINE_MODULE_NAMES]
 ONLINE_MODULES = [m for m in _R_SUPPORTED_MODULES if m in _ONLINE_MODULE_NAMES]
+
+# Modules only the R metacheck package provides (not implemented by ChetaMeck).
+METACHECK_ONLY_MODULES = {m for m in _R_SUPPORTED_MODULES if m in _METACHECK_ONLY}
 
 DEFAULT_MODULES = FAST_MODULES + ONLINE_MODULES
 
@@ -145,12 +165,19 @@ RSCRIPT = find_rscript()
 SOFFICE = find_soffice()
 
 # ---------------------------------------------------------------------------
+# metacheck R package channels
+# ---------------------------------------------------------------------------
+# The app runs the `metacheck` R package. It can be installed from either the
+# stable precompiled binary on R-universe or the development branch on GitHub.
+# These feed scripts/setup_r.R (see pipeline.install/update_metacheck_dev).
+METACHECK_STABLE_REPO = os.environ.get(
+    "METACHECK_STABLE_REPO", "https://scienceverse.r-universe.dev")
+METACHECK_DEV_REF = os.environ.get(
+    "METACHECK_DEV_REF", "scienceverse/metacheck@dev")
+
+# ---------------------------------------------------------------------------
 # App version + self-update (checks the GitHub repo for a newer release).
 # ---------------------------------------------------------------------------
-# Single source of truth for the app's version. Bump the third number for
-# bugfix releases; bump the first/second for feature releases.
-DESKTOP_APP_VERSION = "0.6.1"
-
 # GitHub repo that hosts the app releases. The app queries the GitHub Releases
 # API for the latest release; when a newer version exists, the new exe is
 # downloaded from the release asset and installed on the next launch.

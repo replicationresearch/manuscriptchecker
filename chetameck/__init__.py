@@ -9,6 +9,8 @@ report) and includes a disclaimer that it is not affiliated with the official
 metacheck project.
 """
 
+import config
+
 from .paper import read_paper, Paper
 from .engine import run_modules, run_chetameck, DEFAULT_MODULES, FAST_MODULES, ONLINE_MODULES
 
@@ -23,4 +25,4 @@ __all__ = [
     "REPORT_APP_VERSION",
 ]
 
-REPORT_APP_VERSION = "0.5.2"
+REPORT_APP_VERSION = config.DESKTOP_APP_VERSION
