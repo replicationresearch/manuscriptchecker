@@ -81,6 +81,31 @@ def _phrase_log_path(doc):
     return d / f"{key}.json"
 
 
+def phrase_hash(phrase):
+    """SHA-256 of a search phrase, as produced by ``core.eligible_phrases``
+    (nine lowercased words joined by single spaces), UTF-8 encoded."""
+    import hashlib
+    return hashlib.sha256(phrase.encode("utf-8")).hexdigest()
+
+
+def public_phrase_log(plog):
+    """Phrase log for the output folder: hashes instead of the phrases.
+
+    Anyone with the manuscript can rebuild ``core.eligible_phrases`` and match
+    the hashes; without it the log reveals no manuscript text. The plain log
+    (needed to skip earlier phrases) stays in the local app-data folder.
+    """
+    return {
+        "title": plog.get("title"),
+        "phrase_hash": "sha256 of each phrase from plagcheck.core.eligible_phrases "
+                       "(lowercased words joined by single spaces, UTF-8)",
+        "runs": [{**{k: v for k, v in run.items() if k != "phrases"},
+                  "n_phrases": len(run.get("phrases", [])),
+                  "phrase_sha256": [phrase_hash(ph) for ph in run.get("phrases", [])]}
+                 for run in plog.get("runs", [])],
+    }
+
+
 def _load_phrase_log(path):
     import json
     try:
@@ -280,7 +305,8 @@ def run_plagiarism(xml_path, outdir, stem, options=None, on_log=None,
         except OSError:
             pass
         (Path(outdir) / "phrase_log.json").write_text(
-            json.dumps(plog, ensure_ascii=False, indent=1), encoding="utf-8")
+            json.dumps(public_phrase_log(plog), ensure_ascii=False, indent=1),
+            encoding="utf-8")
     cumulative = set(earlier) | {c["phrase"] for c in phrases}
     phrase_info = {
         "total": len(eligible), "searched": n_phrases, "seed": seed,

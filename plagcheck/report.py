@@ -7,6 +7,9 @@ from chetameck.report import _CSS, LOGO_MUCOS, sticker_uri
 
 LABEL = {"green": "Low overlap", "yellow": "Check", "red": "High overlap",
          "na": "Not run"}
+# The report never reproduces the manuscript: matched passages are shown as
+# short excerpts only, so a report can be shared without republishing the text.
+MAX_EXCERPT_WORDS = 40
 COLORS = ["#ffd54f", "#81d4fa", "#a5d6a7", "#f48fb1", "#ce93d8", "#ffab91",
           "#b0bec5", "#c5e1a5"]
 
@@ -26,16 +29,19 @@ _EXTRA_CSS = """
 .pass .a, .pass .b { padding:4px 8px; border-radius:4px; margin:2px 0; }
 .pass .a { background:var(--panel2); } .pass .b { border:1px dashed var(--line); }
 details summary { cursor:pointer; color:var(--link); }
-.ms h3 { margin:18px 0 4px; color:var(--muted); font-size:1em; }
-.ms mark { color:#111; padding:0 1px; border-radius:3px; }
-.ms sup { color:var(--muted); font-size:.7em; }
-.ms .ign { color:var(--muted); }
 .note { color:var(--muted); font-size:.9em; }
 """
 
 
 def _e(x):
     return html.escape(str(x if x is not None else ""))
+
+
+def _excerpt(text, limit=MAX_EXCERPT_WORDS):
+    words = str(text or "").split()
+    if len(words) <= limit:
+        return " ".join(words)
+    return " ".join(words[:limit]) + f" \u2026 [{len(words) - limit} more words]"
 
 
 def _src_card(i, s):
@@ -58,71 +64,28 @@ def _src_card(i, s):
     passages = ""
     for p in s["passages"]:
         passages += (f'<div class="pass"><div class="a"><b>Manuscript '
-                     f'({p["words"]} words):</b> {_e(p["manuscript"])}</div>'
-                     f'<div class="b"><b>Source:</b> {_e(p["source"])}</div></div>')
+                     f'({p["words"]} words):</b> {_e(_excerpt(p["manuscript"]))}</div>'
+                     f'<div class="b"><b>Source:</b> {_e(_excerpt(p["source"]))}</div></div>')
     if s["n_runs"] > len(s["passages"]):
         passages += (f'<p class="note">{s["n_runs"] - len(s["passages"])} more '
                      'matching passages not shown.</p>')
-    body = (f"<details><summary>{s['n_runs']} matching passage(s)</summary>"
-            f"{passages}</details>") if s["n_runs"] else \
-        '<p class="note">No passage of 8+ identical words.</p>'
+    if s["same_work"] and s["n_runs"]:
+        # an earlier version of the same work can match almost the whole text
+        body = (f'<p class="note">{s["n_runs"]} matching passage(s) with this '
+                'version of the same work; not shown.</p>')
+    elif s["n_runs"]:
+        body = (f"<details><summary>{s['n_runs']} matching passage(s)</summary>"
+                f"{passages}</details>")
+    else:
+        body = '<p class="note">No passage of 8+ identical words.</p>'
     return (f'<div class="src {tl}"><h4>{swatch}[{i}] {title}{tags}</h4>'
             f'<div class="meta">{meta}</div>'
             f'<div><b>{s["coverage"]:.1%}</b> of the manuscript '
             f'({s["matched_words"]} words) matches this source.</div>{body}</div>')
 
 
-def _render_doc(doc, token_style):
-    """Render the manuscript; ``token_style(i)`` -> (key, css, title) or None.
-
-    Consecutive tokens with the same key share one <mark> (spaces included).
-    """
-    out, last_header = [], None
-    ti = 0
-    n = len(doc.words)
-    for ridx, row in enumerate(doc.rows):
-        start = doc.row_offsets[ridx]
-        end = start + len(row["text"])
-        if row["header"] and row["header"] != last_header:
-            out.append(f'<h3>{_e(row["header"])}</h3>')
-            last_header = row["header"]
-        pos = start
-        parts = []
-        open_key = None
-
-        def close():
-            nonlocal open_key
-            if open_key is not None:
-                parts.append("</mark>")
-                open_key = None
-
-        while ti < n and doc.spans[ti][0] < end:
-            s0, e0 = doc.spans[ti]
-            st = token_style(ti)
-            key = st[0] if st else None
-            gap = _e(doc.text[pos:s0])
-            if key is not None and key == open_key:
-                parts.append(gap)
-            else:
-                close()
-                parts.append(gap)
-                if key is not None:
-                    parts.append(f'<mark style="{st[1]}" title="{_e(st[2])}">')
-                    open_key = key
-            word = _e(doc.text[s0:e0])
-            if key is None and doc.ignored[ti]:
-                parts.append(f'<span class="ign">{word}</span>')
-            else:
-                parts.append(word)
-            pos = e0
-            ti += 1
-        close()
-        parts.append(_e(doc.text[pos:end]))
-        out.append("<span>" + "".join(parts) + "</span> ")
-    return "".join(out)
-
-
-def _manuscript_html(doc, sources):
+def _owners(doc, sources):
+    """Index of the first counted source covering each manuscript word."""
     owner = [None] * len(doc.words)
     for si, s in enumerate(sources, 1):
         if s["same_work"]:
@@ -130,27 +93,43 @@ def _manuscript_html(doc, sources):
         for t, c in enumerate(s["covered"]):
             if c and owner[t] is None:
                 owner[t] = si
-
-    def style(i):
-        o = owner[i]
-        if not o:
-            return None
-        return (o, f"background:{COLORS[(o - 1) % len(COLORS)]}",
-                f"Source [{o}]")
-    return _render_doc(doc, style)
+    return owner
 
 
-def _phrases_html(doc, info):
+def _sections_html(doc, sources, info):
+    """Per-section counts of matched and searched words (no manuscript text)."""
+    owner = _owners(doc, sources)
     cur, old = info["current_idx"], info["earlier_idx"]
-
-    def style(i):
+    stats = {}
+    for i, (s0, _e0) in enumerate(doc.spans):
+        header = doc.rows[doc.row_of_char(s0)]["header"] or "(no heading)"
+        st = stats.setdefault(header, {"words": 0, "matched": 0, "srcs": set(),
+                                       "cur": 0, "old": 0})
+        st["words"] += 1
+        if owner[i]:
+            st["matched"] += 1
+            st["srcs"].add(owner[i])
         if i in cur:
-            return ("c", "background:#ff9800;color:#111", "searched in this run")
-        if i in old:
-            return ("o", "background:#90a4ae;color:#111",
-                    "searched in an earlier run")
-        return None
-    return _render_doc(doc, style)
+            st["cur"] += 1
+        elif i in old:
+            st["old"] += 1
+    if not stats:
+        return ""
+    rows = "".join(
+        f"<tr><td>{_e(h)}</td><td>{st['words']}</td>"
+        f"<td>{st['matched']} ({st['matched'] / max(st['words'], 1):.0%})</td>"
+        f"<td>{', '.join(f'[{n}]' for n in sorted(st['srcs'])) or '&ndash;'}</td>"
+        f"<td>{st['cur']}</td><td>{st['old']}</td></tr>"
+        for h, st in stats.items())
+    return (
+        "<h2 class='cat'>Overlap by section</h2>"
+        "<p class='note'>The manuscript text is not reproduced in this report. "
+        "Matched passages appear as short excerpts under each source above.</p>"
+        "<table class='meta'><tr><th>Section</th><th>Words</th>"
+        "<th>Words matching sources</th><th>Sources</th>"
+        "<th>Words searched online (this run)</th>"
+        "<th>Words searched (earlier runs)</th></tr>"
+        f"{rows}</table>")
 
 
 def _coverage_html(info):
@@ -180,7 +159,7 @@ def _coverage_html(info):
         "text. A phrase is a 9-word excerpt (one per sentence at most three "
         "per sentence), searched as an exact word sequence. Re-run with "
         "<i>skip phrases from earlier runs</i> to check different passages; "
-        "every run is logged (phrase_log.json).</p>"
+        "every run is logged (phrase_log.json, which stores phrase hashes, not text).</p>"
         f"<table class='meta'>{tr}</table></div>")
 
 
@@ -242,10 +221,9 @@ def build_report(r):
         "(methods text of a direct replication, for instance). The score is a "
         "pointer for a human to inspect, not a verdict.</p></div>")
 
-    ms = _manuscript_html(doc, sources)
     info = r["phrase_info"]
     coverage = _coverage_html(info)
-    phr = _phrases_html(doc, info)
+    sections = _sections_html(doc, sources, info)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -261,13 +239,7 @@ service. Overall: <b>{LABEL.get(tl, tl)}</b> &mdash; {_e(r['summary_text'])}</di
 <div class="cards">{cards}</div>
 {method}{coverage}{notes}
 <h2 class="cat">Sources</h2>{src_html}{unv}
-<h2 class="cat">Manuscript with matches highlighted</h2>
-<div class="ms">{ms}</div>
-<h2 class="cat">Manuscript with all searched phrases highlighted</h2>
-<p class="note"><mark style="background:#ff9800;color:#111">&nbsp;this run&nbsp;</mark>
-&nbsp;<mark style="background:#90a4ae;color:#111">&nbsp;earlier runs&nbsp;</mark>
-&nbsp;Everything not highlighted was not searched online.</p>
-<div class="ms">{phr}</div>
+{sections}
 </div></div>
 <script>
 (function(){{ var r=document.documentElement;
