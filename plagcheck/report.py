@@ -159,7 +159,7 @@ def _coverage_html(info):
         "text. A phrase is a 9-word excerpt (one per sentence at most three "
         "per sentence), searched as an exact word sequence. Re-run with "
         "<i>skip phrases from earlier runs</i> to check different passages; "
-        "every run is logged (phrase_log.json).</p>"
+        "every run is logged (phrase_log.json, which stores phrase hashes, not text).</p>"
         f"<table class='meta'>{tr}</table></div>")
 
 
